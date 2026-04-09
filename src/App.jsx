@@ -8,6 +8,7 @@ import {
   Area, ComposedChart, CartesianGrid, XAxis, YAxis, Tooltip,
   ReferenceDot, ResponsiveContainer
 } from 'recharts'
+import { Link, Copy, Check, Minus, Plus } from 'lucide-react'
 
 // ─── Presets ─────────────────────────────────────────────────────────────────
 const PRESETS = {
@@ -39,6 +40,36 @@ const PERIODS = [
   { label: '5 yrs', months: 60 },
   { label: '10 yrs', months: 120 },
 ]
+
+// ─── URL sharing keys ────────────────────────────────────────────────────────
+const SHARE_KEYS = [
+  'gasMiles','gasPpg','gasMpg','gasPayment','gasMaintCost',
+  'evMiles','evHomeRate','evSuperRate','evHomePct','evMpkwh','evPayment','evMaintCost',
+]
+
+function encodeShareURL(inputs, periodIdx, maintOn, selectedState) {
+  const params = new URLSearchParams()
+  SHARE_KEYS.forEach(k => params.set(k, inputs[k]))
+  params.set('period', periodIdx)
+  if (maintOn) params.set('maint', '1')
+  if (selectedState) params.set('state', selectedState)
+  return window.location.origin + window.location.pathname + '?' + params.toString()
+}
+
+function decodeShareURL() {
+  const params = new URLSearchParams(window.location.search)
+  if (!params.has('gasMiles')) return null
+  const inputs = {}
+  SHARE_KEYS.forEach(k => {
+    if (params.has(k)) inputs[k] = parseFloat(params.get(k))
+  })
+  return {
+    inputs,
+    periodIdx: params.has('period') ? parseInt(params.get('period'), 10) : 2,
+    maintOn: params.get('maint') === '1',
+    selectedState: params.get('state') || '',
+  }
+}
 
 // ─── Calc logic ───────────────────────────────────────────────────────────────
 function calcMonthly(inputs, maintOn) {
@@ -76,25 +107,44 @@ function buildChartData(monthly, periodMonths) {
 }
 
 // ─── SliderInput ──────────────────────────────────────────────────────────────
+function StepperBtn({ onClick, dark, children }) {
+  return (
+    <button
+      onClick={onClick}
+      style={{
+        width: 24, height: 24, borderRadius: 6, border: 'none',
+        background: dark ? '#334155' : '#E2E8F0',
+        color: dark ? '#94A3B8' : '#64748B',
+        display: 'flex', alignItems: 'center', justifyContent: 'center',
+        cursor: 'pointer', padding: 0, flexShrink: 0,
+      }}
+    >{children}</button>
+  )
+}
+
 function SliderInput({ label, value, min, max, step = 1, prefix = '', suffix = '', onChange, dark }) {
   const bg = dark ? '#1E293B' : '#F1F5F9'
   const border = dark ? '#334155' : '#E2E8F0'
   const textColor = dark ? '#E2E8F0' : '#0F172A'
   const mutedColor = dark ? '#64748B' : '#94A3B8'
 
+  const clamp = (v) => Math.min(max, Math.max(min, parseFloat(v.toFixed(10))))
+
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
       {label && (
-        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-          <span style={{ fontSize: 13, fontWeight: 500, color: mutedColor }}>{label}</span>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 2, background: bg, borderRadius: 8, padding: '3px 8px', border: `1px solid ${border}` }}>
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+          <span style={{ fontSize: 13, fontWeight: 500, color: mutedColor, minWidth: 0 }}>{label}</span>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 4, background: bg, borderRadius: 8, padding: '3px 6px', border: `1px solid ${border}`, flexShrink: 0 }}>
+            <StepperBtn onClick={() => onChange(clamp(value - step))} dark={dark}><Minus size={12} /></StepperBtn>
             {prefix && <span style={{ fontSize: 12, color: mutedColor }}>{prefix}</span>}
             <input
-              type="number" value={value} min={min} max={max} step={step}
-              onChange={e => onChange(parseFloat(e.target.value) || min)}
-              style={{ width: 60, background: 'transparent', border: 'none', outline: 'none', fontSize: 13, fontWeight: 600, color: textColor, textAlign: 'right', fontFamily: 'DM Sans, sans-serif' }}
+              type="number" inputMode="decimal" value={value} min={min} max={max} step={step}
+              onChange={e => onChange(clamp(parseFloat(e.target.value) || min))}
+              style={{ width: 54, background: 'transparent', border: 'none', outline: 'none', fontSize: 13, fontWeight: 600, color: textColor, textAlign: 'right', fontFamily: 'DM Sans, sans-serif' }}
             />
             {suffix && <span style={{ fontSize: 12, color: mutedColor }}>{suffix}</span>}
+            <StepperBtn onClick={() => onChange(clamp(value + step))} dark={dark}><Plus size={12} /></StepperBtn>
           </div>
         </div>
       )}
@@ -151,13 +201,22 @@ const CrossoverDot = (props) => {
 
 // ─── Main App ─────────────────────────────────────────────────────────────────
 export default function App() {
+  const shared = useMemo(() => decodeShareURL(), [])
   const [dark, setDark] = useState(false)
   const [activePreset, setActivePreset] = useState('custom')
-  const [periodIdx, setPeriodIdx] = useState(2)
-  const [maintOn, setMaintOn] = useState(false)
+  const [periodIdx, setPeriodIdx] = useState(shared?.periodIdx ?? 2)
+  const [maintOn, setMaintOn] = useState(shared?.maintOn ?? false)
   const [tableOpen, setTableOpen] = useState(false)
-  const [selectedState, setSelectedState] = useState('')
-  const [inputs, setInputs] = useState({ ...PRESETS.custom, gasMaintCost: 100, evMaintCost: 50 })
+  const [selectedState, setSelectedState] = useState(shared?.selectedState ?? '')
+  const [inputs, setInputs] = useState({ ...PRESETS.custom, gasMaintCost: 100, evMaintCost: 50, ...(shared?.inputs ?? {}) })
+  const [linkCopied, setLinkCopied] = useState(false)
+  const [summaryCopied, setSummaryCopied] = useState(false)
+
+  useEffect(() => {
+    if (shared) {
+      window.history.replaceState({}, '', window.location.pathname)
+    }
+  }, [shared])
 
   useEffect(() => {
     document.body.classList.toggle('dark', dark)
@@ -198,6 +257,48 @@ export default function App() {
   const totalEv = monthly.evTotal * months
   const savings = totalGas - totalEv
   const freeMths = savings > 0 ? (savings / monthly.evTotal).toFixed(1) : null
+
+  // Break-even: EV has higher payment but lower running costs
+  const breakEven = useMemo(() => {
+    const evRunning = monthly.evCharging + (maintOn ? inputs.evMaintCost : 0)
+    const gasRunning = monthly.gasFuel + (maintOn ? inputs.gasMaintCost : 0)
+    const evPaymentVal = inputs.evPayment
+    const gasPaymentVal = inputs.gasPayment
+    const evMonthly = evRunning + evPaymentVal
+    const gasMonthly = gasRunning + gasPaymentVal
+    if (evPaymentVal <= gasPaymentVal && evRunning <= gasRunning) return null // EV is just cheaper, no break-even needed
+    if (evMonthly >= gasMonthly) {
+      return { breaksEven: false }
+    }
+    // EV has higher payment but lower total — find cumulative crossover
+    // We already have crossoverMonth from the chart
+    if (crossoverMonth) {
+      const monthlySaving = gasMonthly - evMonthly
+      return { breaksEven: true, month: crossoverMonth, monthlySaving }
+    }
+    // No crossover in the period but EV is cheaper monthly — saves from month 1
+    const monthlySaving = gasMonthly - evMonthly
+    if (monthlySaving > 0) return { breaksEven: true, month: 1, monthlySaving }
+    return { breaksEven: false }
+  }, [monthly, inputs, maintOn, crossoverMonth])
+
+  const handleShareLink = async () => {
+    const url = encodeShareURL(inputs, periodIdx, maintOn, selectedState)
+    await navigator.clipboard.writeText(url)
+    setLinkCopied(true)
+    setTimeout(() => setLinkCopied(false), 2000)
+  }
+
+  const handleCopySummary = async () => {
+    const stateName = selectedState
+      ? STATE_ENERGY_PRICES.find(s => s.code === selectedState)?.name
+      : null
+    const locationPart = stateName ? ` in ${stateName}` : ''
+    const summary = `Over ${PERIODS[periodIdx].label}, driving ${inputs.gasMiles} miles/week${locationPart}: EV costs $${Math.round(totalEv).toLocaleString()} vs Gas costs $${Math.round(totalGas).toLocaleString()}. ${savings >= 0 ? `You'd save $${Math.round(savings).toLocaleString()} with an EV.` : `Gas would save you $${Math.round(Math.abs(savings)).toLocaleString()}.`}`
+    await navigator.clipboard.writeText(summary)
+    setSummaryCopied(true)
+    setTimeout(() => setSummaryCopied(false), 2000)
+  }
 
   const fmt = (n) => '$' + Math.round(n).toLocaleString()
   const fmtPer = (n) => '$' + n.toFixed(4)
@@ -335,7 +436,7 @@ export default function App() {
                 <span style={{ fontSize: 13, fontWeight: 500, color: muted }}>Monthly car payment</span>
                 <div style={{ display: 'flex', alignItems: 'center', gap: 6, background: inputBg, borderRadius: 8, padding: '8px 12px', border: `1px solid ${inputBorder}` }}>
                   <span style={{ color: muted, fontSize: 14 }}>$</span>
-                  <input type="number" value={inputs.gasPayment} min={0} max={3000}
+                  <input type="number" inputMode="decimal" value={inputs.gasPayment} min={0} max={3000}
                     onChange={e => set('gasPayment')(parseFloat(e.target.value) || 0)}
                     style={{ background: 'transparent', border: 'none', outline: 'none', width: '100%', fontSize: 14, fontWeight: 600, color: text, fontFamily: 'DM Sans, sans-serif' }} />
                 </div>
@@ -345,7 +446,7 @@ export default function App() {
                   <span style={{ fontSize: 13, fontWeight: 500, color: muted }}>Maintenance / month</span>
                   <div style={{ display: 'flex', alignItems: 'center', gap: 6, background: inputBg, borderRadius: 8, padding: '8px 12px', border: `1px solid ${inputBorder}` }}>
                     <span style={{ color: muted, fontSize: 14 }}>$</span>
-                    <input type="number" value={inputs.gasMaintCost} min={0} max={1000}
+                    <input type="number" inputMode="decimal" value={inputs.gasMaintCost} min={0} max={1000}
                       onChange={e => set('gasMaintCost')(parseFloat(e.target.value) || 0)}
                       style={{ background: 'transparent', border: 'none', outline: 'none', width: '100%', fontSize: 14, fontWeight: 600, color: text, fontFamily: 'DM Sans, sans-serif' }} />
                   </div>
@@ -376,7 +477,7 @@ export default function App() {
                 <span style={{ fontSize: 13, fontWeight: 500, color: muted }}>Monthly car payment</span>
                 <div style={{ display: 'flex', alignItems: 'center', gap: 6, background: inputBg, borderRadius: 8, padding: '8px 12px', border: `1px solid ${inputBorder}` }}>
                   <span style={{ color: muted, fontSize: 14 }}>$</span>
-                  <input type="number" value={inputs.evPayment} min={0} max={3000}
+                  <input type="number" inputMode="decimal" value={inputs.evPayment} min={0} max={3000}
                     onChange={e => set('evPayment')(parseFloat(e.target.value) || 0)}
                     style={{ background: 'transparent', border: 'none', outline: 'none', width: '100%', fontSize: 14, fontWeight: 600, color: text, fontFamily: 'DM Sans, sans-serif' }} />
                 </div>
@@ -386,7 +487,7 @@ export default function App() {
                   <span style={{ fontSize: 13, fontWeight: 500, color: muted }}>Maintenance / month</span>
                   <div style={{ display: 'flex', alignItems: 'center', gap: 6, background: inputBg, borderRadius: 8, padding: '8px 12px', border: `1px solid ${inputBorder}` }}>
                     <span style={{ color: muted, fontSize: 14 }}>$</span>
-                    <input type="number" value={inputs.evMaintCost} min={0} max={1000}
+                    <input type="number" inputMode="decimal" value={inputs.evMaintCost} min={0} max={1000}
                       onChange={e => set('evMaintCost')(parseFloat(e.target.value) || 0)}
                       style={{ background: 'transparent', border: 'none', outline: 'none', width: '100%', fontSize: 14, fontWeight: 600, color: text, fontFamily: 'DM Sans, sans-serif' }} />
                   </div>
@@ -424,7 +525,7 @@ export default function App() {
             </div>
           </div>
           <div style={{ overflowX: 'auto' }}>
-            <div style={{ minWidth: 380 }}>
+            <div style={{ minWidth: 320 }}>
               <ResponsiveContainer width="100%" height={320}>
                 <ComposedChart data={visibleData} margin={{ top: 12, right: 16, bottom: 0, left: 10 }}>
                   <defs>
@@ -496,7 +597,53 @@ export default function App() {
               over {PERIODS[periodIdx].label}
               {freeMths && ` · equivalent to ${freeMths} free months of EV driving`}
             </div>
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginTop: 14 }}>
+              <button onClick={handleShareLink} style={{
+                ...btnBase, padding: '7px 14px', borderRadius: 9, fontSize: 13, fontWeight: 500,
+                borderColor: dark ? '#334155' : '#E2E8F0', background: cardBg, color: text,
+                display: 'flex', alignItems: 'center', gap: 6,
+              }}>
+                {linkCopied ? <Check size={14} color="#10B981" /> : <Link size={14} />}
+                {linkCopied ? 'Link Copied!' : 'Share Results'}
+              </button>
+              <button onClick={handleCopySummary} style={{
+                ...btnBase, padding: '7px 14px', borderRadius: 9, fontSize: 13, fontWeight: 500,
+                borderColor: dark ? '#334155' : '#E2E8F0', background: cardBg, color: text,
+                display: 'flex', alignItems: 'center', gap: 6,
+              }}>
+                {summaryCopied ? <Check size={14} color="#10B981" /> : <Copy size={14} />}
+                {summaryCopied ? 'Copied!' : 'Copy Summary'}
+              </button>
+            </div>
           </div>
+
+          {/* Break-Even Timeline */}
+          {breakEven && (
+            <div style={{
+              ...cardStyle,
+              padding: '16px 22px', marginBottom: 14,
+              border: `1.5px solid ${breakEven.breaksEven ? '#2563EB40' : '#F59E0B40'}`,
+              background: dark
+                ? (breakEven.breaksEven ? '#0B1628' : '#1A1308')
+                : (breakEven.breaksEven ? '#EFF6FF' : '#FFFBEB'),
+              display: 'flex', alignItems: 'center', gap: 12,
+            }}>
+              <span style={{ fontSize: 22 }}>{breakEven.breaksEven ? '⏱' : '⚠'}</span>
+              <div>
+                <div style={{ fontSize: 14, fontWeight: 600, color: text }}>
+                  {breakEven.breaksEven
+                    ? `Your EV breaks even after ${breakEven.month} month${breakEven.month !== 1 ? 's' : ''}, then saves you ${fmt(breakEven.monthlySaving)}/month after that`
+                    : `EV doesn't break even within ${PERIODS[periodIdx].label} — gas stays cheaper over this period`
+                  }
+                </div>
+                {breakEven.breaksEven && (
+                  <div style={{ fontSize: 12, color: muted, marginTop: 2 }}>
+                    Total savings after {months} months: {fmt(Math.abs(savings))}
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
 
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))', gap: 10 }}>
             {[
